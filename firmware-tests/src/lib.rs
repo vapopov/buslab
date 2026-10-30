@@ -554,10 +554,35 @@ mod upload_tests {
         f[..4].copy_from_slice(&[id, 1, op, address]);
         f
     }
+    #[test]
+    fn bulk_fragments_reassemble_exact_bytes_and_reject_invalid_lengths() {
+        let mut state = Upload::new(Box::leak(Box::new([0; MAX_WRITE])));
+        let data: Vec<u8> = (0..14336).map(|n| n as u8).collect();
+        assert!(state.ingest(7, &[]).is_err());
+        assert!(state.ingest(7, &[0; 245]).is_err());
+        let mut legacy = [0; 20];
+        legacy[..3].copy_from_slice(&[1, 1, 1]);
+        assert!(state.ingest(7, &legacy).is_err());
+        assert!(state
+            .ingest(7, &begin(1, 0x20, data.len(), 0, false))
+            .is_ok());
+        for (index, part) in data.chunks(239).enumerate() {
+            let offset = index * 239;
+            let mut frame = [0; 244];
+            frame[..5].copy_from_slice(&[1, 1, 1, offset as u8, (offset >> 8) as u8]);
+            frame[5..5 + part.len()].copy_from_slice(part);
+            assert!(matches!(state.ingest(7, &frame), Ok(Action::Continue)));
+            assert!(state.ingest(7, &frame).is_err());
+        }
+        let Ok(Action::Transfer(job)) = state.ingest(7, &control(1, 2, 0)) else {
+            panic!("commit failed")
+        };
+        assert_eq!(&job.write_data.unwrap()[..data.len()], &data);
+    }
     fn upload(state: &mut Upload, id: u8, data: &[u8]) {
-        for (offset, part) in data.chunks(15).enumerate() {
-            let offset = offset * 15;
-            let mut f = [0; 20];
+        for (offset, part) in data.chunks(239).enumerate() {
+            let offset = offset * 239;
+            let mut f = [0; 244];
             f[..5].copy_from_slice(&[id, 1, 1, offset as u8, (offset >> 8) as u8]);
             f[5..5 + part.len()].copy_from_slice(part);
             assert!(matches!(state.ingest(7, &f), Ok(Action::Continue)));

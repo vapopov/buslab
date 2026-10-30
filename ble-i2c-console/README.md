@@ -156,3 +156,16 @@ The JavaScript editor includes live syntax highlighting for comments, strings,
 keywords, numbers, functions, templates and regex literals. Prism 1.30.0 is bundled
 locally in `vendor/` with its MIT license, so highlighting works offline. Editing,
 selection, Tab indentation, saved scripts and Run/Stop still use the same textarea.
+
+### Bulk upload speed
+
+File staging and large I²C writes always use acknowledged 244-byte data writes,
+carrying 239 file bytes each. There is no 20-byte upload fallback or capability
+probe. Both firmware and client must be updated together. ATT MTU 247 allows a single write request. Smaller MTUs use acknowledged
+Prepare/Execute long writes, supported by the updated firmware. Short
+commands, responses and UART frames remain 20 bytes.
+
+Before each upload, connection status shows the actual ATT MTU and whether
+244-byte writes require long-write fragmentation. During script uploads,
+progress includes the packet size and elapsed seconds. A 14 KiB file takes 60
+data writes plus begin/commit. Actual speed depends on the connection.

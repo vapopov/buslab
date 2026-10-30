@@ -117,9 +117,9 @@ function uploadRequest(id, address, data, readLength, staging) {
   const frames = [], begin = new Uint8Array(20);
   begin.set([id & 255, 1, 0, address, data.length & 255, data.length >> 8, readLength & 255, readLength >> 8, staging ? 1 : 0]);
   frames.push(begin);
-  for (let offset = 0; offset < data.length; offset += 15) {
-    const frame = new Uint8Array(20); frame.set([id & 255, 1, 1, offset & 255, offset >> 8]);
-    frame.set(data.slice(offset, offset + 15), 5); frames.push(frame);
+  for (let offset = 0; offset < data.length; offset += 239) {
+    const frame = new Uint8Array(244); frame.set([id & 255, 1, 1, offset & 255, offset >> 8]);
+    frame.set(data.subarray(offset, offset + 239), 5); frames.push(frame);
   }
   const frame = new Uint8Array(20); frame.set([id & 255, 1, 2]); frames.push(frame);
   return {id: id & 255, address, data, readLength, extended: readLength > 18, upload: true, type: staging ? 'stage' : 'transfer', frames, frame};

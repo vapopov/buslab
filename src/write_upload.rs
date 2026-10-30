@@ -42,8 +42,12 @@ impl Upload {
     pub fn active(&self) -> bool {
         self.active
     }
-    pub fn ingest(&mut self, session: u32, frame: &[u8; 20]) -> Result<Action, ()> {
-        if frame[1] != 1 {
+    pub fn ingest(&mut self, session: u32, frame: &[u8]) -> Result<Action, ()> {
+        if !(20..=244).contains(&frame.len())
+            || frame[1] != 1
+            || (frame[2] == 1 && frame.len() != 244)
+            || (frame[2] != 1 && frame.len() != 20)
+        {
             return Err(());
         }
         match frame[2] {
@@ -83,7 +87,7 @@ impl Upload {
                 {
                     return Err(());
                 }
-                let count = 15.min(self.length - offset);
+                let count = (frame.len() - 5).min(self.length - offset);
                 self.bytes.as_deref_mut().ok_or(())?[offset..offset + count]
                     .copy_from_slice(&frame[5..5 + count]);
                 self.received += count;

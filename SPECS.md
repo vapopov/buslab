@@ -277,7 +277,7 @@ is an execution-isolation mechanism, not a security sandbox for arbitrary code.
 
 ## Buffered writes and staging
 
-Writes of 17–32768 bytes are assembled from 20-byte BLE packets before one I2C
+Writes of 17–32768 bytes are assembled from acknowledged BLE packets before one I2C
 transaction is executed. This supports a 64-byte DATA1 register payload plus its
 register and length prefix (66 write bytes total). Up to 2047 bytes can follow the
 write using a repeated START. Existing writes of up to 16 bytes stay compatible.
@@ -287,10 +287,35 @@ Request frames reserve byte 1 = 0x01 (outside the supported I2C target range):
 | Frame | Layout (remaining bytes zero-padded) |
 | --- | --- |
 | Begin | `[id, 1, 0, address, write_len_lo, write_len_hi, read_len_lo, read_len_hi, stage_flag]` |
-| Data | `[id, 1, 1, offset_lo, offset_hi, payload (up to 15 bytes)]` |
+| Data | `[id, 1, 1, offset_lo, offset_hi, payload (up to 239 bytes)]` |
 | Commit | `[id, 1, 2]` |
 | Write staged | `[id, 1, 3, target_address]` |
 | Abort | `[id, 1, 4]` |
+
+Uploads always use the normal RX characteristic
+`6e400002-b5a3-f393-e0a9-e50e24dcca9e`, with a 244-byte maximum value.
+Every upload data frame is exactly 244 bytes (5 header bytes plus 239 file bytes),
+including zero padding in the final frame. Firmware rejects 20-byte upload data
+frames. Begin, commit, abort and short I²C commands remain 20 bytes; response and
+UART framing also remain 20 bytes because padding them does not speed up uploads.
+
+There is no bulk service discovery, capability probe or smaller-packet fallback.
+Writes always request ATT acknowledgement. At ATT MTU 247 or greater, each 244-byte value fits one ATT Write Request.
+At a smaller MTU the central may use Prepare/Execute Write; firmware enables
+`att-queued-writes` and receives the assembled 244-byte value before ingestion.
+This transport fragmentation preserves the 244-byte application framing but
+adds acknowledgement round trips and can reduce throughput.
+The packet pool is explicitly 251 bytes, allowing an ATT MTU of 247. Unsupported
+244-byte writes fail visibly and are never retried as smaller writes. Both the
+firmware and browser client must be updated together.
+
+Before each upload the client sends a 20-byte `[id, 1, 5, zero_padding...]`
+transport-info command. The normal success notification carries the current
+ATT MTU as a little-endian u16 in bytes 2–3. The page reports the MTU and whether
+long writes are needed, without changing upload state or executing I²C.
+The client shows the configured 244-byte upload size and reports elapsed time
+while buffering. A 14 KiB file uses 60 data writes plus begin and commit.
+Actual throughput still requires a hardware measurement.
 
 Begin and data frames receive ATT acknowledgements only. The firmware checks the
 ID, sequential offsets, length and commit before touching I2C. Normal commit

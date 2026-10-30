@@ -26,7 +26,7 @@ test('decode strips headers and padding, checks frame and status', () => {
   assert.throws(() => decodeResponse(new Uint8Array(19),req));
   bytes[0]=7; assert.throws(() => decodeResponse(bytes,req));
 });
-function setup(writeHandler, uart = null, emit) {
+function setup(writeHandler, uart = null, emit, mtu = 247) {
   const device = new EventTarget(); device.name='BLE-I2C';
   const tx = new EventTarget();
   tx.startNotifications = async () => tx;
@@ -36,7 +36,10 @@ function setup(writeHandler, uart = null, emit) {
     tx.value = new DataView(storage.buffer,2,bytes.length);
     tx.dispatchEvent(new Event('characteristicvaluechanged'));
   };
-  const rx = {writeValueWithResponse: async frame => writeHandler(frame,tx,device)};
+  const rx = {writeValueWithResponse: async frame => {
+    if (frame[1]===1 && frame[2]===5) { tx.notify(Uint8Array.from([frame[0],0,mtu & 255,mtu >> 8,...Array(16).fill(0)])); return; }
+    return writeHandler(frame,tx,device);
+  }};
   const service = {getCharacteristic: async uuid => uuid===RX ? rx : uuid===TX ? tx : null};
   device.gatt = { connected:false, connect:async()=>{ device.gatt.connected=true; return {getPrimaryService:async uuid=>{if (uuid === UART_SERVICE) { if (uart) return uart; const e = new Error('Service absent'); e.name = 'NotFoundError'; throw e; } assert.equal(uuid,SERVICE);return service;}}; }, disconnect:()=>{device.gatt.connected=false;device.dispatchEvent(new Event('gattserverdisconnected'));} };
   const bluetooth = {requestDevice:async options=>{ assert.deepEqual(options.optionalServices,[SERVICE, UART_SERVICE]);return device; }};
@@ -241,7 +244,7 @@ test('64 payload bytes plus TPS register framing become one buffered I2C request
   const request=makeBinaryRequest(3,0x20,bytes,65);
   assert.equal(request.upload,true);assert.equal(request.extended,true);
   assert.deepEqual([...request.frames[0].slice(0,9)],[3,1,0,0x20,66,0,65,0,0]);
-  const data=request.frames.slice(1,-1).flatMap((f,index)=>{assert.equal(f[3]|f[4]<<8,index*15);return [...f.slice(5,5+Math.min(15,66-index*15))];});
+  const data=request.frames.slice(1,-1).flatMap((f,index)=>{assert.equal(f[3]|f[4]<<8,index*239);return [...f.slice(5,5+Math.min(239,66-index*239))];});
   assert.deepEqual(data,[...bytes]);assert.deepEqual([...request.frame.slice(0,3)],[3,1,2]);
 });
 test('staging and commit commands separate file upload from physical I2C execution', () => {
@@ -274,4 +277,47 @@ test('aborting a buffered write/read discards expected read fragments without ta
   ({bridge}=setup(async(frame,tx)=>{ops.push(frame[2]);if(frame[2]===1)bridge.cancelPendingUpload();if(frame[2]===4)tx.notify(Uint8Array.from([frame[0],0,...Array(18).fill(0)]));}));
   await bridge.connect();await assert.rejects(bridge.transact(makeBinaryRequest(1,0x20,new Uint8Array(66),65)),/Upload stopped/);
   assert.deepEqual(ops,[0,1,4]);assert.equal(bridge.tainted,false);bridge.disconnect();
+});
+
+test('all upload data writes use 244 bytes and reconstruct 14 KiB exactly', async () => {
+  const data = Uint8Array.from({length:14336},(_,i)=>i & 255);
+  const received=[]; let count=0;
+  const {bridge}=setup(async(frame,tx)=>{
+    if(frame[2]===1) {
+      count++; assert.equal(frame.length,244);
+      assert.equal(frame[3]|frame[4]<<8,received.length);
+      received.push(...frame.slice(5,5+Math.min(239,data.length-received.length)));
+    }
+    if(frame[2]===2) tx.notify(Uint8Array.from([42,0,...Array(18).fill(0)]));
+  });
+  await bridge.connect(); await bridge.transact(makeStageRequest(42,data));
+  assert.equal(count,60); assert.deepEqual(received,[...data]); bridge.disconnect();
+});
+test('failed 244-byte write never retries using smaller packets', async () => {
+  const sizes=[];
+  const {bridge}=setup(async frame=>{
+    sizes.push(frame.length);
+    if(frame.length===244) throw new DOMException('Too large','NetworkError');
+  });
+  await bridge.connect();
+  await assert.rejects(bridge.transact(makeStageRequest(1,new Uint8Array(500))),/244-byte acknowledged upload failed/);
+  assert.deepEqual(sizes,[20,244]); assert.equal(bridge.tainted,true); bridge.disconnect();
+});
+
+test('connection errors identify the failing notification step', async () => {
+  const {bridge,tx} = setup(() => {});
+  tx.startNotifications = async () => {throw new DOMException('GATT operation failed for unknown reason.','NetworkError');};
+  await assert.rejects(bridge.connect(), /enabling I²C notifications: GATT operation failed/);
+  assert.equal(bridge.connected,false);
+});
+
+test('reports small MTU and keeps 244-byte application writes for long-write transport', async () => {
+  const events=[]; const sizes=[];
+  const {bridge}=setup(async(frame,tx)=>{
+    sizes.push(frame.length);
+    if(frame[2]===2) tx.notify(Uint8Array.from([frame[0],0,...Array(18).fill(0)]));
+  },null,(kind,value)=>{if(kind==='upload-link') events.push(value);},185);
+  await bridge.connect(); await bridge.transact(makeStageRequest(9,new Uint8Array(500)));
+  assert.deepEqual(events,[{mtu:185,packetSize:244,longWrite:true}]);
+  assert.deepEqual(sizes,[20,244,244,244,20]); bridge.disconnect();
 });

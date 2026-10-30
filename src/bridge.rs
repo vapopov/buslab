@@ -16,8 +16,8 @@ const FRAME_SIZE: usize = 20;
 
 #[gatt_service(uuid = "6e400001-b5a3-f393-e0a9-e50e24dcca9e")]
 struct UartService {
-    #[characteristic(uuid = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", write, value = [0u8; FRAME_SIZE])]
-    rx: [u8; FRAME_SIZE],
+    #[characteristic(uuid = "6e400002-b5a3-f393-e0a9-e50e24dcca9e", write, value = [0u8; 244])]
+    rx: [u8; 244],
     #[characteristic(uuid = "6e400003-b5a3-f393-e0a9-e50e24dcca9e", notify, value = [0u8; FRAME_SIZE])]
     tx: [u8; FRAME_SIZE],
 }
@@ -167,10 +167,15 @@ pub async fn run<C: Controller, I: I2c>(
                                         }
                                         if write.handle() == server.uart.rx.handle {
                                             write.with_data(|offset, data| {
-                                                if offset == 0 && data.len() == FRAME_SIZE {
-                                                    let mut frame = [0; FRAME_SIZE];
-                                                    frame.copy_from_slice(data);
-                                                    request = Some(frame);
+                                                if offset == 0
+                                                    && (data.len() == FRAME_SIZE
+                                                        || (data.len() == 244
+                                                            && data[1] == 1
+                                                            && data[2] == 1))
+                                                {
+                                                    let mut frame = [0; 244];
+                                                    frame[..data.len()].copy_from_slice(data);
+                                                    request = Some((frame, data.len()));
                                                 } else {
                                                     malformed = true;
                                                 }
@@ -205,7 +210,28 @@ pub async fn run<C: Controller, I: I2c>(
                                         upload.restore(buffer);
                                     }
                                     let mut prepared: Option<Request> = None;
-                                    if let Some(frame) = request {
+                                    if let Some((frame, length)) = request {
+                                        // Report transport parameters with a small ordinary write.
+                                        if length == 20
+                                            && frame[1] == 1
+                                            && frame[2] == 5
+                                            && frame[3..20].iter().all(|b| *b == 0)
+                                        {
+                                            let mtu = connection.raw().att_mtu();
+                                            let mut response = [0; FRAME_SIZE];
+                                            response[0] = frame[0];
+                                            response[2..4].copy_from_slice(&mtu.to_le_bytes());
+                                            if let Ok(reply) = event.accept() {
+                                                reply.send().await;
+                                            }
+                                            let _ = server
+                                                .uart
+                                                .tx
+                                                .notify(&connection, &response, true)
+                                                .await;
+                                            continue;
+                                        }
+
                                         if frame[1] == 1 {
                                             if i2c_busy.load(Ordering::Relaxed) && frame[2] != 4 {
                                                 if let Ok(reply) =
@@ -215,7 +241,7 @@ pub async fn run<C: Controller, I: I2c>(
                                                 }
                                                 continue;
                                             }
-                                            match upload.ingest(session, &frame) {
+                                            match upload.ingest(session, &frame[..length]) {
                                                 Ok(Action::Continue) => {
                                                     if let Ok(reply) = event.accept() {
                                                         reply.send().await;
@@ -279,7 +305,7 @@ pub async fn run<C: Controller, I: I2c>(
                                     if let Ok(reply) = event.accept() {
                                         reply.send().await;
                                     }
-                                    if let Some(request) = request {
+                                    if let Some((request, _)) = request {
                                         if i2c_busy
                                             .compare_exchange(
                                                 false,
@@ -293,7 +319,9 @@ pub async fn run<C: Controller, I: I2c>(
                                                 .send(prepared.unwrap_or_else(|| {
                                                     Message {
                                                         session,
-                                                        frame: request,
+                                                        frame: request[..FRAME_SIZE]
+                                                            .try_into()
+                                                            .unwrap(),
                                                     }
                                                     .into()
                                                 }))

@@ -20,13 +20,18 @@ function node(tag, className, text) { const n = document.createElement(tag); if 
 function toast(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 4500); }
 const bridge = new Bridge(navigator.bluetooth, (kind, detail) => {
   if (kind === 'connecting') connecting = true;
-  if (kind === 'connected') { connecting = false; $('connection-description').textContent = `${detail} · notifications enabled · ready for I²C`; }
+  if (kind === 'connected') { connecting = false; $('connection-description').textContent = `${detail} · 244-byte uploads · acknowledged writes · ready for I²C`; }
   if (kind === 'disconnected') { connecting = false; $('connection-description').textContent = 'Connect to your BLE-I2C bridge to get started.'; }
   if (kind === 'uart-data') {
     if (detail.overflow) { uartDecoder.decode(); uartLog('⚠ UART overflow: some received bytes were lost.'); }
     else uartLog(`RX  ${Array.from(detail.data, hex).join(' ')}  | ${JSON.stringify(uartDecoder.decode(detail.data, { stream: true }))}`);
   }
-  if (kind === 'upload-progress' && scriptRunning) { $('script-progress').hidden = false; $('script-progress').value = detail.sent / detail.total; $('script-status').textContent = `Buffering ${detail.sent} / ${detail.total} bytes on bridge…`; }
+  if (kind === 'upload-link') {
+    const mode = detail.longWrite ? 'acknowledged long writes' : 'single acknowledged writes';
+    $('connection-description').textContent = `ATT MTU ${detail.mtu} · 244-byte uploads · ${mode}`;
+    if (scriptRunning) toast(`ATT MTU ${detail.mtu} · ${mode}`);
+  }
+  if (kind === 'upload-progress' && scriptRunning) { $('script-progress').hidden = false; $('script-progress').value = detail.sent / detail.total; $('script-status').textContent = `Buffering ${detail.sent} / ${detail.total} bytes · ${detail.packetSize}-byte writes · ${(detail.elapsed / 1000).toFixed(1)}s…`; }
   if (kind === 'uart-error') uartLog(`ERROR  ${detail}`);
   if (kind === 'disconnected') { bridge.cancelPendingUpload(); runner?.stop(); $('scan-results').replaceChildren(); $('scan-status').textContent = 'Connect and scan to discover devices.'; uartDecoder.decode(); uartLog('Disconnected'); }
   if (kind === 'unexpected') toast('Ignored an unsolicited or late response.');
