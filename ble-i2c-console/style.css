@@ -24,6 +24,9 @@ select { font: inherit; padding: 12px; border: 1px solid #d7dce3; border-radius:
 .script-body { padding: 24px; }
 .script-body > p { font-size: 11px; line-height: 1.7; color: var(--muted); }
 .script-body .field-row { margin-bottom: 16px; }
+.example-controls { display: flex; align-items: stretch; gap: 8px; }
+.example-controls select { flex: 1; min-width: 0; }
+.example-controls .button { flex-shrink: 0; }
 .script-body .script-note { background: #fff8e9; color: #886c39; padding: 12px 14px; border-radius: 7px; }
 #script-source { tab-size: 2; line-height: 1.65; font-size: 12px; min-height: 360px; resize: vertical; }
 .script-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

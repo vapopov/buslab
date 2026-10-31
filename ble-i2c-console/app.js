@@ -137,7 +137,7 @@ function renderInspector() {
   const value = current.result.data[selected], binary = value.toString(2).padStart(8, '0');
   const summary = node('div', 'value-summary'); summary.append(node('span', 'hex-big', `0x${hex(value)}`), node('span', 'value-equivalent', `${value} DEC`), node('span', 'value-equivalent', `${binary} BIN`)); inspector.append(summary);
   const bits = node('div', 'bits');
-  for (let bit = 7; bit >= 0; bit--) { const on = (value >> bit) & 1; const column = node('div', 'bit-column'); column.append(node('div', 'bit-label', `b${bit}`), node('div', `bit-value ${on ? 'on' : ''}`, String(on)), node('div', 'bit-weight', String(2 ** bit))); bits.append(column); }
+  for (let bit = 7; bit >= 0; bit--) { const on = (value >> bit) & 1; const column = node('div', 'bit-column'); column.append(node('div', 'bit-label', `b${bit}`), node('div', `bit-value ${on ? 'on' : ''}`, String(on)), node('div', 'bit-weight', `b${selected * 8 + bit}`)); bits.append(column); }
   inspector.append(bits);
   const weights = Array.from({length:8}, (_, i) => 7-i).filter(bit => (value >> bit) & 1).map(bit => 2 ** bit);
   const explanation = node('div', 'bit-explanation'); explanation.append(`BYTE [${String(selected).padStart(2, '0')}] · `, node('strong', '', `${weights.length ? weights.join(' + ') : '0'} = ${value}`)); inspector.append(explanation);
